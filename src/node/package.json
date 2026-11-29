@@ -1,0 +1,13 @@
+{
+  "name": "unblocker",
+  "version": "1.0.0",
+  "private": true,
+  "description": "HTTP proxy server + unblocker",
+  "main": "src/node/BaseServer.js",
+  "scripts": {
+    "start": "node src/node/BaseServer.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
