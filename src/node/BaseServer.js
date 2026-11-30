@@ -73,6 +73,7 @@ async function copyResponse(upstream, res) {
 const server = http.createServer(async (req, res) => {
   const requestUrl = new URL(req.url, "http://localhost");
   if (req.method !== "GET" || requestUrl.pathname !== "/fetch") {
+    console.log("Client Connected.");
     res.writeHead(404).end("Not found");
     return;
   }
@@ -111,9 +112,11 @@ const server = http.createServer(async (req, res) => {
         if (size > MAX_BYTES) {
           await reader.cancel();
           res.writeHead(502).end("HTML response is too large");
+          console.log("HTML too big");
           return;
         }
         chunks.push(value);
+        console.log("Loaded chunk successfully.")
       }
 
       const html = Buffer.concat(chunks).toString("utf8");
