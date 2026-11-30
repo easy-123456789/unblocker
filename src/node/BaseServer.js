@@ -1,4 +1,7 @@
 const http = require("node:http");
+const {
+  recurseUrl,
+} = require("./extractAssetUrlsRecursive");
 
 const MAX_BYTES = 100 * 1024 * 1024;
 
