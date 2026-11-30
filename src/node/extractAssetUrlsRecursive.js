@@ -1,6 +1,6 @@
-const MAX_FILES = 100;
-const MAX_BYTES_PER_FILE = 2 * 1024 * 1024;
-const FETCH_TIMEOUT_MS = 10_000;
+const MAX_FILES = Infinity;
+const MAX_BYTES_PER_FILE = Infinity;
+const FETCH_TIMEOUT_MS = 30_000;
 
 async function extractAssetUrlsRecursive(entryUrl, options = {}) {
   let entry;
