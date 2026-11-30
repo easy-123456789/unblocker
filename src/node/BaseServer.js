@@ -82,6 +82,7 @@ const server = http.createServer(async (req, res) => {
     target = new URL(requestUrl.searchParams.get("url") || "");
   } catch {
     res.writeHead(400).end("Provide a valid url parameter");
+    console.log("Rejected URL");
     return;
   }
 
@@ -127,6 +128,7 @@ const server = http.createServer(async (req, res) => {
     }
   } catch {
     res.writeHead(502).end("Could not fetch the resource");
+    console.log("Could not fetch the resource");
   }
 });
 
