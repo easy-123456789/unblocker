@@ -71,10 +71,16 @@ async function copyResponse(upstream, res) {
 }
 
 const server = http.createServer(async (req, res) => {
+  const startedAt = Date.now();
   const requestUrl = new URL(req.url, "http://localhost");
+
   if (req.method !== "GET" || requestUrl.pathname !== "/fetch") {
-    console.log("Client Connected.");
     res.writeHead(404).end("Not found");
+    console.warn("[request] 404", {
+      method: req.method,
+      path: requestUrl.pathname,
+      durationMs: Date.now() - startedAt,
+    });
     return;
   }
 
@@ -83,7 +89,11 @@ const server = http.createServer(async (req, res) => {
     target = new URL(requestUrl.searchParams.get("url") || "");
   } catch {
     res.writeHead(400).end("Provide a valid url parameter");
-    console.log("Rejected URL");
+    console.warn("[request] 400 invalid target", {
+      method: req.method,
+      path: requestUrl.pathname,
+      durationMs: Date.now() - startedAt,
+    });
     return;
   }
 
@@ -112,11 +122,16 @@ const server = http.createServer(async (req, res) => {
         if (size > MAX_BYTES) {
           await reader.cancel();
           res.writeHead(502).end("HTML response is too large");
-          console.log("HTML too big");
+          console.warn("[fetch] 502 response too large", {
+            target: target.href,
+            finalUrl: upstream.url || target.href,
+            contentType,
+            bytes: size,
+            durationMs: Date.now() - startedAt,
+          });
           return;
         }
         chunks.push(value);
-        console.log("Loaded chunk successfully.")
       }
 
       const html = Buffer.concat(chunks).toString("utf8");
@@ -126,15 +141,37 @@ const server = http.createServer(async (req, res) => {
         "X-Content-Type-Options": "nosniff",
       });
       res.end(rewriteHtml(html, upstream.url || target.href));
+      console.info("[fetch] success", {
+        status: upstream.status,
+        target: target.href,
+        finalUrl: upstream.url || target.href,
+        contentType,
+        bytes: Buffer.byteLength(html),
+        durationMs: Date.now() - startedAt,
+      });
     } else {
       await copyResponse(upstream, res);
+      console.info("[fetch] proxied", {
+        status: upstream.status,
+        target: target.href,
+        finalUrl: upstream.url || target.href,
+        contentType,
+        durationMs: Date.now() - startedAt,
+      });
     }
-  } catch {
-    res.writeHead(502).end("Could not fetch the resource");
-    console.log("Could not fetch the resource");
+  } catch (error) {
+    const status = error?.name === "TimeoutError" ? 504 : 502;
+    res.writeHead(status).end(status === 504 ? "Fetch timed out" : "Could not fetch the resource");
+    console.error("[fetch] failed", {
+      status,
+      target: target.href,
+      error: error?.name || "Error",
+      message: error?.message || String(error),
+      durationMs: Date.now() - startedAt,
+    });
   }
 });
 
 server.listen(3000, "0.0.0.0", () => {
-  console.log("Listening on http://0.0.0.0:3000");
+  console.log("[server] listening", { address: "0.0.0.0", port: 3000 });
 });
