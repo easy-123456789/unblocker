@@ -6,6 +6,16 @@ function proxyUrl(baseUrl, resourceUrl) {
   return `/fetch?url=${encodeURIComponent(new URL(resourceUrl, baseUrl).href)}`;
 }
 
+function rewriteCss(css, baseUrl) {
+  return css.replace(/url\((["']?)(.*?)\1\)/gi, (match, quote, value) => {
+    const trimmed = value.trim();
+    if (/^(?:data:|#)/i.test(trimmed)) return match;
+
+    const resolved = /^\/\//.test(trimmed) ? `http:${trimmed}` : trimmed;
+    return `url(${quote}${proxyUrl(baseUrl, resolved)}${quote})`;
+  });
+}
+
 function rewriteHtml(html, baseUrl) {
   return html
     .replace(/\b(href|src|poster|action)\s*=\s*(["'])(.*?)\2/gi, (match, attr, quote, value) => {
@@ -131,7 +141,34 @@ const server = http.createServer(async (req, res) => {
 
     const contentType = upstream.headers.get("content-type") || "application/octet-stream";
 
-    if (contentType.includes("text/html")) {
+    if (contentType.includes("text/css")) {
+      const css = await upstream.text();
+      if (Buffer.byteLength(css) > MAX_BYTES) {
+        res.writeHead(502).end("CSS response is too large");
+        console.warn("[fetch] 502 response too large", {
+          target: target.href,
+          finalUrl: upstream.url || target.href,
+          contentType,
+          durationMs: Date.now() - startedAt,
+        });
+        return;
+      }
+
+      res.writeHead(upstream.status, {
+        "Content-Type": contentType,
+        "Cache-Control": upstream.headers.get("cache-control") || "",
+        "X-Content-Type-Options": "nosniff",
+      });
+      res.end(rewriteCss(css, upstream.url || target.href));
+      console.info("[fetch] success", {
+        status: upstream.status,
+        target: target.href,
+        finalUrl: upstream.url || target.href,
+        contentType,
+        bytes: Buffer.byteLength(css),
+        durationMs: Date.now() - startedAt,
+      });
+    } else if (contentType.includes("text/html")) {
       const reader = upstream.body?.getReader();
       if (!reader) {
         res.writeHead(upstream.status, {
