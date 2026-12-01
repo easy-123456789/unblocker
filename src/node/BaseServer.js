@@ -85,10 +85,28 @@ const server = http.createServer(async (req, res) => {
   }
 
   let target;
+  let ishome;
+  let homeHTML = `
+<html><body><script>let i = prompt("enter the url"); window.location = new URL("https://unblock-server.bonto.page/?url="+i).href;</script></body></html>
+  `;
+  try {
+    isHome = new URL(requestUrl.searchParams.get("isHome") || "");
+    if (ishome) res.writeHead(200).end(homeHTML);
+
+  } catch {
+    res.writeHead(400).end("Provide a valid parameter");
+    console.warn("[request] 400 invalid target", {
+      method: req.method,
+      path: requestUrl.pathname,
+      durationMs: Date.now() - startedAt,
+    });
+    return;
+  }
   try {
     target = new URL(requestUrl.searchParams.get("url") || "");
+    
   } catch {
-    res.writeHead(400).end("Provide a valid url parameter");
+    res.writeHead(400).end("Provide a valid parameter");
     console.warn("[request] 400 invalid target", {
       method: req.method,
       path: requestUrl.pathname,
