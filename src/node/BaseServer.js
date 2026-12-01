@@ -7,12 +7,11 @@ function proxyUrl(baseUrl, resourceUrl) {
 }
 
 function rewriteCss(css, baseUrl) {
-  return css.replace(/url\((["']?)(.*?)\1\)/gi, (match, quote, value) => {
+  return css.replace(/url\((['"]?)(.*?)\1\)/gi, (match, quote, value) => {
     const trimmed = value.trim();
     if (/^(?:data:|#)/i.test(trimmed)) return match;
 
-    const resolved = /^\/\//.test(trimmed) ? `http:${trimmed}` : trimmed;
-    return `url(${quote}${proxyUrl(baseUrl, resolved)}${quote})`;
+    return `url(${quote}${proxyUrl(baseUrl, trimmed)}${quote})`;
   });
 }
 
