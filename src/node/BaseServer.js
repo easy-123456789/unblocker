@@ -28,7 +28,7 @@ function rewriteHtml(html, baseUrl) {
       }).join(", ");
       return `${attr}=${quote}${rewritten}${quote}`;
     })
-    .replace(/url\((['"]?)(.*?)\1\)/gi, (match, quote, value) => {
+    .replace(/url\((["']?)(.*?)\1\)/gi, (match, quote, value) => {
       const trimmed = value.trim();
       if (/^(?:data:|#)/i.test(trimmed)) return match;
       const resolved = /^\/\//.test(trimmed) ? `http:${trimmed}` : trimmed;
@@ -78,7 +78,8 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  if (requestUrl.searchParams.has("isHome")) {
+  // Serve the entry page at the root so opening the proxy URL doesn't return 404.
+  if (requestUrl.pathname === "/" || requestUrl.searchParams.has("isHome")) {
     const homeHTML = `<!doctype html>
 <html>
   <body>
