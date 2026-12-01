@@ -3,7 +3,7 @@ const http = require("node:http");
 const MAX_BYTES = 100 * 1024 * 1024;
 
 function proxyUrl(baseUrl, resourceUrl) {
-  return `?url=${encodeURIComponent(new URL(resourceUrl, baseUrl).href)}`;
+  return `/fetch?url=${encodeURIComponent(new URL(resourceUrl, baseUrl).href)}`;
 }
 
 function rewriteHtml(html, baseUrl) {
@@ -11,7 +11,7 @@ function rewriteHtml(html, baseUrl) {
     .replace(/\b(href|src|poster|action)\s*=\s*(["'])(.*?)\2/gi, (match, attr, quote, value) => {
       if (/^(?:[a-z][a-z0-9+.-]*:|\/\/|#|data:|mailto:|javascript:|blob:)/i.test(value)) {
         if (/^\/\//.test(value)) {
-          return `${attr}=${quote}?url=${encodeURIComponent(`http:${value}`)}${quote}`;
+          return `${attr}=${quote}/fetch?url=${encodeURIComponent(`http:${value}`)}${quote}`;
         }
         if (/^https?:/i.test(value)) {
           return `${attr}=${quote}${proxyUrl(baseUrl, value)}${quote}`;
@@ -84,29 +84,35 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  let target;
-  let ishome;
-  let homeHTML = `
-<html><body><script>let i = prompt("enter the url"); window.location = new URL("https://unblock-server.bonto.page/?url="+i).href;</script></body></html>
-  `;
-  try {
-    isHome = new URL(requestUrl.searchParams.get("isHome") || "");
-    if (ishome) res.writeHead(200).end(homeHTML);
+  if (requestUrl.searchParams.has("isHome")) {
+    const homeHTML = `<!doctype html>
+<html>
+  <body>
+    <script>
+      const i = prompt("Enter the URL");
+      if (i) window.location = "/fetch?url=" + encodeURIComponent(i);
+    </script>
+  </body>
+</html>`;
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(homeHTML);
+    return;
+  }
 
-  } catch {
-    res.writeHead(400).end("Provide a valid parameter");
-    console.warn("[request] 400 invalid target", {
+  if (requestUrl.pathname !== "/fetch") {
+    res.writeHead(404).end("Not found");
+    console.warn("[request] 404", {
       method: req.method,
       path: requestUrl.pathname,
       durationMs: Date.now() - startedAt,
     });
     return;
   }
+
+  let target;
   try {
     target = new URL(requestUrl.searchParams.get("url") || "");
-    
   } catch {
-    res.writeHead(400).end("Provide a valid parameter");
+    res.writeHead(400).end("Provide a valid url parameter");
     console.warn("[request] 400 invalid target", {
       method: req.method,
       path: requestUrl.pathname,
@@ -129,7 +135,15 @@ const server = http.createServer(async (req, res) => {
     const contentType = upstream.headers.get("content-type") || "application/octet-stream";
 
     if (contentType.includes("text/html")) {
-      const reader = upstream.body.getReader();
+      const reader = upstream.body?.getReader();
+      if (!reader) {
+        res.writeHead(upstream.status, {
+          "Content-Type": contentType,
+          "X-Content-Type-Options": "nosniff",
+        }).end();
+        return;
+      }
+
       const chunks = [];
       let size = 0;
 
