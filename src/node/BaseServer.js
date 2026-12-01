@@ -1,12 +1,9 @@
 const http = require("node:http");
-const {
-  recurseUrl,
-} = require("./extractAssetUrlsRecursive");
 
 const MAX_BYTES = 100 * 1024 * 1024;
 
 function proxyUrl(baseUrl, resourceUrl) {
-  return `/fetch?url=${encodeURIComponent(new URL(resourceUrl, baseUrl).href)}`;
+  return `?url=${encodeURIComponent(new URL(resourceUrl, baseUrl).href)}`;
 }
 
 function rewriteHtml(html, baseUrl) {
@@ -14,7 +11,7 @@ function rewriteHtml(html, baseUrl) {
     .replace(/\b(href|src|poster|action)\s*=\s*(["'])(.*?)\2/gi, (match, attr, quote, value) => {
       if (/^(?:[a-z][a-z0-9+.-]*:|\/\/|#|data:|mailto:|javascript:|blob:)/i.test(value)) {
         if (/^\/\//.test(value)) {
-          return `${attr}=${quote}/fetch?url=${encodeURIComponent(`http:${value}`)}${quote}`;
+          return `${attr}=${quote}?url=${encodeURIComponent(`http:${value}`)}${quote}`;
         }
         if (/^https?:/i.test(value)) {
           return `${attr}=${quote}${proxyUrl(baseUrl, value)}${quote}`;
@@ -77,7 +74,7 @@ const server = http.createServer(async (req, res) => {
   const startedAt = Date.now();
   const requestUrl = new URL(req.url, "http://localhost");
 
-  if (req.method !== "GET" || requestUrl.pathname !== "/fetch") {
+  if (req.method !== "GET") {
     res.writeHead(404).end("Not found");
     console.warn("[request] 404", {
       method: req.method,
