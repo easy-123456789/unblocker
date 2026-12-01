@@ -9,36 +9,30 @@ function proxyUrl(baseUrl, resourceUrl) {
 function rewriteHtml(html, baseUrl) {
   return html
     .replace(/\b(href|src|poster|action)\s*=\s*(["'])(.*?)\2/gi, (match, attr, quote, value) => {
-      if (/^(?:[a-z][a-z0-9+.-]*:|\/\/|#|data:|mailto:|javascript:|blob:)/i.test(value)) {
-        if (/^\/\//.test(value)) {
-          return `${attr}=${quote}/fetch?url=${encodeURIComponent(`http:${value}`)}${quote}`;
-        }
-        if (/^https?:/i.test(value)) {
-          return `${attr}=${quote}${proxyUrl(baseUrl, value)}${quote}`;
-        }
-        return match;
+      const trimmed = value.trim();
+      if (/^(?:data:|mailto:|javascript:|blob:|#)/i.test(trimmed)) return match;
+
+      if (/^\/\//.test(trimmed)) {
+        return `${attr}=${quote}${proxyUrl(baseUrl, `http:${trimmed}`)}${quote}`;
       }
-      return `${attr}=${quote}${proxyUrl(baseUrl, value)}${quote}`;
+
+      return `${attr}=${quote}${proxyUrl(baseUrl, trimmed)}${quote}`;
     })
     .replace(/\b(srcset)\s*=\s*(["'])(.*?)\2/gi, (match, attr, quote, value) => {
       const rewritten = value.split(",").map((entry) => {
-        const [url, descriptor] = entry.trim().split(/\s+/);
-        return `${proxyUrl(baseUrl, url)}${descriptor ? ` ${descriptor}` : ""}`;
+        const parts = entry.trim().split(/\s+/);
+        const url = parts.shift();
+        if (!url || /^(?:data:|#)/i.test(url)) return entry;
+        const descriptor = parts.join(" ");
+        return `${proxyUrl(baseUrl, /^\/\//.test(url) ? `http:${url}` : url)}${descriptor ? ` ${descriptor}` : ""}`;
       }).join(", ");
       return `${attr}=${quote}${rewritten}${quote}`;
     })
     .replace(/url\((['"]?)(.*?)\1\)/gi, (match, quote, value) => {
       const trimmed = value.trim();
-      if (/^(?:data:|https?:|\/\/|#)/i.test(trimmed)) {
-        if (/^\/\//.test(trimmed)) {
-          return `url(${quote}/fetch?url=${encodeURIComponent(`http:${trimmed}`)}${quote})`;
-        }
-        if (/^https?:/i.test(trimmed)) {
-          return `url(${quote}${proxyUrl(baseUrl, trimmed)}${quote})`;
-        }
-        return match;
-      }
-      return `url(${quote}${proxyUrl(baseUrl, trimmed)}${quote})`;
+      if (/^(?:data:|#)/i.test(trimmed)) return match;
+      const resolved = /^\/\//.test(trimmed) ? `http:${trimmed}` : trimmed;
+      return `url(${quote}${proxyUrl(baseUrl, resolved)}${quote})`;
     });
 }
 
@@ -129,6 +123,8 @@ const server = http.createServer(async (req, res) => {
         Accept: req.headers.accept || "*/*",
         "Accept-Language": req.headers["accept-language"] || "en",
         "User-Agent": req.headers["user-agent"] || "Mozilla/5.0",
+        ...(req.headers.referer ? { Referer: req.headers.referer } : {}),
+        ...(req.headers.range ? { Range: req.headers.range } : {}),
       },
     });
 
