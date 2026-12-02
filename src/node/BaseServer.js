@@ -19,15 +19,32 @@ function proxyUrl(baseUrl, resourceUrl) {
 }
 
 function rewriteCss(css, baseUrl) {
-  return css.replace(/url\((['"]?)(.*?)\1\)/gi, (match, quote, value) => {
-    const trimmed = value.trim();
-    if (/^(?:data:|#)/i.test(trimmed)) return match;
-    try {
-      return `url(${quote}${proxyUrl(baseUrl, trimmed)}${quote})`;
-    } catch {
-      return match;
-    }
-  });
+  return css
+    .replace(/@import\s+(?:url\(\s*(['"]?)(.*?)\1\s*\)|(['"])(.*?)\3)/gi,
+      (match, urlQuote, urlValue, stringQuote, stringValue) => {
+        const quote = urlQuote || stringQuote || "";
+        const value = urlValue ?? stringValue;
+        const trimmed = value.trim();
+        if (/^(?:data:|#)/i.test(trimmed)) return match;
+        try {
+          if (urlValue !== undefined) {
+            return `@import url(${quote}${proxyUrl(baseUrl, trimmed)}${quote})`;
+          }
+          return `@import ${quote}${proxyUrl(baseUrl, trimmed)}${quote}`;
+        } catch {
+          return match;
+        }
+      })
+    .replace(/url\((\s*)(['"]?)(.*?)\2(\s*)\)/gi,
+      (match, before, quote, value, after) => {
+        const trimmed = value.trim();
+        if (/^(?:data:|#)/i.test(trimmed)) return match;
+        try {
+          return `url(${before}${quote}${proxyUrl(baseUrl, trimmed)}${quote}${after})`;
+        } catch {
+          return match;
+        }
+      });
 }
 
 function rewriteScriptUrls(script, baseUrl) {
@@ -242,14 +259,14 @@ const server = http.createServer(async (req, res) => {
     const contentType = (upstream.headers.get("content-type") || "application/octet-stream").toLowerCase();
     const finalUrl = upstream.url || target.href;
 
-    if (contentType.includes("text/css") || contentType.includes("text/javascript") || contentType.includes("application/javascript")) {
+    if (contentType.includes("text/css") || contentType.includes("text/javascript") || contentType.includes("application/javascript") || contentType.includes("application/x-javascript")) {
       const text = await upstream.text();
       if (Buffer.byteLength(text) > MAX_BYTES) {
         res.writeHead(502).end(`${contentType.includes("text/css") ? "CSS" : "JavaScript"} response is too large`);
         return;
       }
       res.writeHead(upstream.status, {
-        "Content-Type": upstream.headers.get("content-type") || "application/octet-stream",
+        "Content-Type": contentType.includes("text/css") ? "text/css; charset=utf-8" : (upstream.headers.get("content-type") || "application/javascript"),
         "Cache-Control": upstream.headers.get("cache-control") || "",
         "X-Content-Type-Options": "nosniff",
       });
