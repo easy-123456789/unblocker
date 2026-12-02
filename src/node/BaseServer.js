@@ -15,8 +15,39 @@ function rewriteCss(css, baseUrl) {
   });
 }
 
+function rewriteScriptUrls(script, baseUrl) {
+  const rewriteStringLiteral = (quote, value) => {
+    const trimmed = value.trim();
+    if (!trimmed || /^(?:data:|mailto:|javascript:|blob:|#)/i.test(trimmed)) {
+      return `${quote}${value}${quote}`;
+    }
+
+    try {
+      return `${quote}${proxyUrl(baseUrl, /^\/\//.test(trimmed) ? `http:${trimmed}` : trimmed)}${quote}`;
+    } catch {
+      return `${quote}${value}${quote}`;
+    }
+  };
+
+  return script
+    .replace(/(["'])((?:\\.|(?!\1)[^\\])*?)(\1)/g, (match, quote, value) => {
+      const unescaped = value.replace(/\\([\\"'])/g, "$1");
+      if (!/^\s*(?:https?:\/\/|\/\/|\/|\.\/|\.\.\/)/i.test(unescaped)) return match;
+      return rewriteStringLiteral(quote, unescaped);
+    })
+    .replace(/\b(?:location\.href|location|window\.location\.href|window\.location)\s*=\s*(["'])(.*?)\1/g, (match, quote, value) => {
+      return match.replace(`${quote}${value}${quote}`, rewriteStringLiteral(quote, value));
+    });
+}
+
 function rewriteHtml(html, baseUrl) {
   return html
+    .replace(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi, (match, attrs, script) => {
+      if (/\bsrc\s*=\s*["'][^"']*["']/i.test(attrs)) {
+        return match;
+      }
+      return `<script${attrs}>${rewriteScriptUrls(script, baseUrl)}</script>`;
+    })
     .replace(/\b(href|src|poster|action)\s*=\s*(["'])(.*?)\2/gi, (match, attr, quote, value) => {
       const trimmed = value.trim();
       if (/^(?:data:|mailto:|javascript:|blob:|#)/i.test(trimmed)) return match;
