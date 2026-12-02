@@ -5,7 +5,8 @@
   "description": "HTTP proxy server + unblocker",
   "main": "src/node/BaseServer.js",
   "scripts": {
-    "start": "node src/node/BaseServer.js"
+    "start": "node src/node/BaseServer.js",
+    "test": "node --check src/node/BaseServer.js"
   },
   "engines": {
     "node": ">=18"
