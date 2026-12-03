@@ -91,7 +91,7 @@ function rewriteScriptUrls(script, baseUrl) {
 
 function rewriteHtml(html, baseUrl) {
   return html
-    .replace(/<base\b[^>]*\bhref\s*=\s*(["'])(.*?)\1[^>]*>/gi, (match) => match)
+    .replace(/<base\b[^>]*>/gi, "")
     .replace(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi, (match, attrs, script) => {
       if (/\bsrc\s*=\s*["'][^"']*["']/i.test(attrs)) return match;
       return `<script${attrs}>${rewriteScriptUrls(script, baseUrl)}</script>`;
