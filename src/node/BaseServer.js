@@ -61,13 +61,11 @@ function rewriteScriptUrls(script, baseUrl) {
   };
 
   return script
-    // Rewrite fetch/XHR/WebSocket-style absolute or relative string URLs.
     .replace(/(["'])((?:\\.|(?!\1)[^\\])*?)\1/g, (match, quote, value) => {
       const unescaped = value.replace(/\\([\\"'])/g, "$1");
       if (!/^\s*(?:https?:\/\/|\/\/|\/|\.\/|\.\.\/)/i.test(unescaped)) return match;
       return rewriteStringLiteral(quote, unescaped);
     })
-    // Rewrite navigation and redirect assignments.
     .replace(/\b((?:window\.)?(?:location(?:\.href)?|open)|self\.location(?:\.href)?|document\.location(?:\.href)?|location\.replace|location\.assign)\b(?!\s*\.(?:replace|assign))\s*(=)\s*(["'])((?:\\.|(?!\3)[^\\])*?)\3/g,
       (match, _target, _equals, quote, value) => {
         const rewritten = rewriteStringLiteral(quote, value);
@@ -78,7 +76,6 @@ function rewriteScriptUrls(script, baseUrl) {
         const rewritten = rewriteStringLiteral(quote, value);
         return match.replace(`${quote}${value}${quote}`, rewritten);
       })
-    // Also handle modern navigation APIs and fetch methods.
     .replace(/\b(?:location\.replace|location\.assign)\s*\(\s*(["'])((?:\\.|(?!\1)[^\\])*?)\1\s*\)/g,
       (match, quote, value) => match.replace(`${quote}${value}${quote}`, rewriteStringLiteral(quote, value)))
     .replace(/\b(?:fetch|XMLHttpRequest\.open|WebSocket)\b[^;\n]*?/gi, (match) => {
@@ -128,12 +125,7 @@ function rewriteHtml(html, baseUrl) {
         return match;
       }
     })
-    // Patch navigation APIs outside inline scripts and ensure external JS can redirect safely.
     .replace(/<head(\b[^>]*)>/i, `<head$1><script>(function(){
-      const __unwrapUrl = function(value){
-        try { return decodeURIComponent(String(value).replace(/^\/fetch\\?url=/,"")); }
-        catch (_) { return String(value); }
-      };
       const __nativeLocation = window.location;
       const __nativeAssign = __nativeLocation.assign;
       const __nativeReplace = __nativeLocation.replace;
@@ -189,6 +181,17 @@ function isDisallowedTarget(url) {
   return !["http:", "https:"].includes(url.protocol);
 }
 
+async function readRequestBody(req) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > MAX_BYTES) throw new Error("Request body is too large");
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
 const server = http.createServer(async (req, res) => {
   const startedAt = Date.now();
   let requestUrl;
@@ -196,12 +199,6 @@ const server = http.createServer(async (req, res) => {
     requestUrl = new URL(req.url || "/", "http://localhost");
   } catch {
     res.writeHead(400).end("Invalid request URL");
-    return;
-  }
-
-  if (req.method !== "GET") {
-    res.writeHead(405, { Allow: "GET" }).end("Method not allowed");
-    console.warn("[request] 405", { method: req.method, path: requestUrl.pathname, durationMs: Date.now() - startedAt });
     return;
   }
 
@@ -244,20 +241,37 @@ const server = http.createServer(async (req, res) => {
   }
 
   try {
+    const allowedMethods = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
+    if (!allowedMethods.has(req.method || "GET")) {
+      res.writeHead(405, { Allow: [...allowedMethods].join(", ") }).end("Method not allowed");
+      return;
+    }
+
+    const body = ["GET", "HEAD"].includes(req.method) ? undefined : await readRequestBody(req);
+    const upstreamHeaders = {
+      Accept: req.headers.accept || "*/*",
+      "Accept-Language": req.headers["accept-language"] || "en",
+      "User-Agent": req.headers["user-agent"] || "Mozilla/5.0",
+      ...(req.headers.referer ? { Referer: req.headers.referer } : {}),
+      ...(req.headers.range ? { Range: req.headers.range } : {}),
+      ...(req.headers["content-type"] ? { "Content-Type": req.headers["content-type"] } : {}),
+      ...(req.headers["content-length"] ? { "Content-Length": req.headers["content-length"] } : {}),
+      ...(req.headers.cookie ? { Cookie: req.headers.cookie } : {}),
+    };
+
     const upstream = await fetch(target, {
+      method: req.method,
       redirect: "follow",
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-      headers: {
-        Accept: req.headers.accept || "*/*",
-        "Accept-Language": req.headers["accept-language"] || "en",
-        "User-Agent": req.headers["user-agent"] || "Mozilla/5.0",
-        ...(req.headers.referer ? { Referer: req.headers.referer } : {}),
-        ...(req.headers.range ? { Range: req.headers.range } : {}),
-      },
+      headers: upstreamHeaders,
+      ...(body ? { body } : {}),
     });
 
     const contentType = (upstream.headers.get("content-type") || "application/octet-stream").toLowerCase();
     const finalUrl = upstream.url || target.href;
+
+    const responseHeaders = copyHeaders(upstream);
+    if (upstream.headers.has("set-cookie")) responseHeaders["Set-Cookie"] = upstream.headers.get("set-cookie");
 
     if (contentType.includes("text/css") || contentType.includes("text/javascript") || contentType.includes("application/javascript") || contentType.includes("application/x-javascript")) {
       const text = await upstream.text();
@@ -268,14 +282,18 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(upstream.status, {
         "Content-Type": contentType.includes("text/css") ? "text/css; charset=utf-8" : (upstream.headers.get("content-type") || "application/javascript"),
         "Cache-Control": upstream.headers.get("cache-control") || "",
+        "Set-Cookie": responseHeaders["Set-Cookie"] || undefined,
         "X-Content-Type-Options": "nosniff",
       });
       res.end(contentType.includes("text/css") ? rewriteCss(text, finalUrl) : rewriteScriptUrls(text, finalUrl));
-      console.info("[fetch] success", { status: upstream.status, target: target.href, finalUrl, contentType, bytes: Buffer.byteLength(text), durationMs: Date.now() - startedAt });
     } else if (contentType.includes("text/html") || contentType.includes("application/xhtml+xml")) {
       const reader = upstream.body?.getReader();
       if (!reader) {
-        res.writeHead(upstream.status, { "Content-Type": upstream.headers.get("content-type") || "text/html", "X-Content-Type-Options": "nosniff" }).end();
+        res.writeHead(upstream.status, {
+          "Content-Type": upstream.headers.get("content-type") || "text/html",
+          "Set-Cookie": responseHeaders["Set-Cookie"] || undefined,
+          "X-Content-Type-Options": "nosniff",
+        }).end();
         return;
       }
 
@@ -288,7 +306,6 @@ const server = http.createServer(async (req, res) => {
         if (size > MAX_BYTES) {
           await reader.cancel();
           res.writeHead(502).end("HTML response is too large");
-          console.warn("[fetch] 502 response too large", { target: target.href, finalUrl, contentType, bytes: size, durationMs: Date.now() - startedAt });
           return;
         }
         chunks.push(value);
@@ -298,6 +315,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(upstream.status, {
         "Content-Type": upstream.headers.get("content-type") || "text/html; charset=utf-8",
         "Content-Security-Policy": "default-src * 'unsafe-inline' 'unsafe-eval' data: blob:; connect-src * data: blob:",
+        "Set-Cookie": responseHeaders["Set-Cookie"] || undefined,
         "X-Content-Type-Options": "nosniff",
       });
       res.end(rewriteHtml(html, finalUrl));
@@ -307,9 +325,10 @@ const server = http.createServer(async (req, res) => {
       console.info("[fetch] proxied", { status: upstream.status, target: target.href, finalUrl, contentType, durationMs: Date.now() - startedAt });
     }
   } catch (error) {
-    const status = error?.name === "TimeoutError" ? 504 : 502;
-    if (!res.headersSent) res.writeHead(status).end(status === 504 ? "Fetch timed out" : "Could not fetch the resource");
-    else res.destroy(error);
+    const status = error?.message === "Request body is too large" ? 413 : (error?.name === "TimeoutError" ? 504 : 502);
+    if (!res.headersSent) {
+      res.writeHead(status).end(status === 413 ? "Request body is too large" : status === 504 ? "Fetch timed out" : "Could not fetch the resource");
+    } else res.destroy(error);
     console.error("[fetch] failed", { status, target: target.href, error: error?.name || "Error", message: error?.message || String(error), durationMs: Date.now() - startedAt });
   }
 });
